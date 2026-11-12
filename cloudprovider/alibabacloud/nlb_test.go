@@ -180,7 +180,7 @@ func TestParseNlbConfig(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		if !reflect.DeepEqual(test.nlbConfig, sc) {
+		if !reflect.DeepEqual(test.nlbConfig, sc.nlbConfig) {
 			t.Errorf("case %d: lbId expect: %v, actual: %v", i, test.nlbConfig, sc)
 		}
 	}
@@ -330,7 +330,7 @@ func TestNlbPlugin_consSvc(t *testing.T) {
 			cache:       tt.fields.cache,
 			podAllocate: tt.fields.podAllocate,
 		}
-		got, err := c.consSvc(tt.args.config, tt.args.pod, tt.args.client, tt.args.ctx)
+		got, err := c.consSvc(&nlbServiceConfig{nlbConfig: tt.args.config}, tt.args.pod, tt.args.client, tt.args.ctx)
 		if err != nil {
 			t.Error(err)
 		}

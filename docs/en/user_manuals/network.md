@@ -604,6 +604,23 @@ PortProtocols
 - Meaning: the ports in the pod to be exposed and the protocols. You can specify multiple ports and protocols.
 - Value: in the format of port1/protocol1,port2/protocol2,... The protocol names must be in uppercase letters.
 - Configuration change supported or not: yes.
+- Use transport protocols such as TCP and UDP here; omitting the protocol defaults to TCP. Do not put TCPSSL in `PortProtocols`: configure the separate TCPSSL option below.
+
+TCPSSL
+
+- Meaning: enable TLS termination on every TCP listener of each generated NLB Service. UDP listeners remain UDP. Default: false.
+- Value: a boolean string; use `true` or `false`. For example, `PortProtocols: 7070/TCP,8080/TCP,9090/UDP` with `TCPSSL: true` enables TLS for both TCP ports and leaves the UDP port unchanged.
+- When enabled, requires a non-empty `CertId`, `NlbIds`, and at least one TCP port. Backend ports must be unique and in the range 1–65535. Ports with no explicit protocol are TCP and also use TLS.
+- Configuration change supported or not: yes. Set false or remove this parameter to disable managed TLS listeners. You may keep `CertId` for later reuse. Listener ports remain allocated throughout TLS and certificate updates.
+- The plugin automatically writes protocol-port annotations using allocated external Service ports. Service and `network-status` transport protocols remain TCP/UDP.
+- Once enabled, TLS annotations are managed by the GSS configuration. Existing manually configured TLS annotations are preserved until native TCPSSL is enabled.
+
+CertId
+
+- Meaning: the certificate ID used by NLB TCPSSL listeners, for example `22293825-cn-hangzhou`. All TCPSSL listeners of each generated Service share this certificate configuration.
+- Required and non-empty when `TCPSSL` is true. When TLS is disabled, the certificate may be retained but has no effect and does not participate in the config hash.
+- Configuration change supported or not: yes. Change this value while TLS is enabled to update the certificate annotation without changing allocated Service ports.
+- Requires an Alibaba Cloud CCM version that supports NLB protocol-port and cert-id annotations. NetworkReady does not verify TLS handshakes; validate the listener and client connection. Certificate and protocol changes may affect active traffic.
 
 Fixed
 
