@@ -219,6 +219,18 @@ func (n *NodePortPlugin) OnPodUpdated(client client.Client, pod *corev1.Pod, ctx
 		finalNetworkStatus = telemetryfields.NetworkStatusError
 		return pod, cperrors.NewPluginError(cperrors.ApiCallError, err.Error())
 	}
+	// A Service left by the previous Pod with the same name must not supply
+	// NodePorts to this Pod while garbage collection is catching up.
+	for _, owner := range svc.OwnerReferences {
+		if owner.Kind == "Pod" && owner.UID != pod.UID {
+			logger.Info("Waiting for the previous Pod's NodePort service to be deleted", telemetryfields.FieldService, serviceKey, telemetryfields.FieldServiceUID, svc.UID)
+			networkStatus.CurrentNetworkState = gamekruiseiov1alpha1.NetworkNotReady
+			networkStatus.InternalAddresses = nil
+			networkStatus.ExternalAddresses = nil
+			pod, err = networkManager.UpdateNetworkStatus(*networkStatus, pod)
+			return pod, cperrors.ToPluginError(err, cperrors.InternalError)
+		}
+	}
 
 	// update svc
 	if util.GetHash(npc) != svc.GetAnnotations()[ServiceHashKey] {
@@ -488,6 +500,12 @@ func (n *NodePortPlugin) OnPodDeleted(client client.Client, pod *corev1.Pod, ctx
 		finalNetworkStatus = telemetryfields.NetworkStatusError
 		finalErrorType = telemetryfields.ErrorTypeAPICall
 		return cperrors.ToPluginError(err, cperrors.ApiCallError)
+	}
+	for _, owner := range svc.OwnerReferences {
+		if owner.Kind == "Pod" && owner.UID != pod.UID {
+			logger.Info("Leaving the replacement Pod's NodePort service intact")
+			return nil
+		}
 	}
 
 	if err := client.Delete(ctx, svc); err != nil {

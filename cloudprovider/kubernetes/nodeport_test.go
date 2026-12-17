@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
@@ -26,6 +27,60 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestNodePortWaitsForPreviousPodService(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "game-0", Namespace: "default", UID: "new-pod",
+		Annotations: map[string]string{
+			gamekruiseiov1alpha1.GameServerNetworkType:   NodePortNetwork,
+			gamekruiseiov1alpha1.GameServerNetworkConf:   `[{"name":"PortProtocols","value":"80/TCP"}]`,
+			gamekruiseiov1alpha1.GameServerNetworkStatus: `{"currentNetworkState":"Ready","externalAddresses":[{"ip":"10.0.0.1"}]}`,
+		},
+	}, Spec: corev1.PodSpec{NodeName: "node-1"}, Status: corev1.PodStatus{PodIP: "10.0.0.2"}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		Name: pod.Name, Namespace: pod.Namespace,
+		Annotations:     map[string]string{ServiceHashKey: util.GetHash(&nodePortConfig{ports: []int{80}, protocols: []corev1.Protocol{corev1.ProtocolTCP}})},
+		OwnerReferences: []metav1.OwnerReference{{Kind: "Pod", UID: "old-pod"}},
+	}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Ports: []corev1.ServicePort{{Port: 80, NodePort: 30080, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt(80)}}}}
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod, svc).Build()
+	result, err := (&NodePortPlugin{}).OnPodUpdated(c, pod.DeepCopy(), context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status gamekruiseiov1alpha1.NetworkStatus
+	if err := json.Unmarshal([]byte(result.Annotations[gamekruiseiov1alpha1.GameServerNetworkStatus]), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.CurrentNetworkState != gamekruiseiov1alpha1.NetworkNotReady || len(status.ExternalAddresses) != 0 {
+		t.Fatalf("new Pod consumed the old Service NodePort: %+v", status)
+	}
+	current := &corev1.Service{}
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name}, current); err != nil {
+		t.Fatal(err)
+	}
+	if current.OwnerReferences[0].UID != "old-pod" {
+		t.Fatal("old Service was adopted or changed")
+	}
+}
+
+func TestNodePortOldPodDeletionKeepsReplacementService(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "game-0", Namespace: "default", UID: "old-pod"}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		Name: pod.Name, Namespace: pod.Namespace,
+		OwnerReferences: []metav1.OwnerReference{{Kind: "Pod", UID: "new-pod"}},
+	}}
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(svc).Build()
+	if err := (&NodePortPlugin{}).OnPodDeleted(c, pod, context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name}, &corev1.Service{}); err != nil {
+		t.Fatalf("old Pod deletion removed replacement Service: %v", err)
+	}
+}
 
 func TestParseNPConfig(t *testing.T) {
 	tests := []struct {
